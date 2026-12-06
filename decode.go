@@ -195,7 +195,7 @@ func (d *Decoder) value() (string, error) {
 	if d.consume(',') {
 		v, err := d.value()
 		if err != nil {
-
+			return "", err
 		}
 		value.WriteByte(',')
 		value.WriteString(v)
