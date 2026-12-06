@@ -47,6 +47,11 @@ type Decoder struct {
 	scanner
 }
 
+// NewDecoder creates a new [Decoder] that reads from r.
+func NewDecoder(r io.Reader) *Decoder {
+	return &Decoder{r: r}
+}
+
 // Reset resets the decoder to read from w, keeping all of its settings.
 func (d *Decoder) Reset(r io.Reader) *Decoder {
 	d.r = r
