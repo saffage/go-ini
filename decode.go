@@ -21,7 +21,7 @@ type Unmarshaler interface {
 	UnmarshalINI([]Section) error
 }
 
-// Marshaler interface can be implemented to customize an INI tree
+// SectionUnmarshaler interface can be implemented to customize an INI tree
 // while decoding a section.
 //
 // Note that it is not possible to implement [Unmarshaler] and

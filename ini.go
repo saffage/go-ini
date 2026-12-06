@@ -1,3 +1,4 @@
+// Package ini implements INI encoding and decoding.
 package ini
 
 import (

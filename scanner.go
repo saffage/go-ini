@@ -47,17 +47,17 @@ func (scan *scanner) advance() (previous byte) {
 	return previous
 }
 
-func (base *scanner) consume(char byte) bool {
-	if base.peek() == char {
-		base.advance()
+func (scan *scanner) consume(char byte) bool {
+	if scan.peek() == char {
+		scan.advance()
 		return true
 	}
 	return false
 }
 
-func (base *scanner) take(f func() ([]byte, error)) (string, error) {
+func (scan *scanner) take(f func() ([]byte, error)) (string, error) {
 	result := strings.Builder{}
-	for base.bufPos < len(base.buf) {
+	for scan.bufPos < len(scan.buf) {
 		b, err := f()
 		result.Write(b)
 		if err != nil {
@@ -70,20 +70,20 @@ func (base *scanner) take(f func() ([]byte, error)) (string, error) {
 	return result.String(), nil
 }
 
-func (base *scanner) takeWhile(f func(byte) bool) string {
-	s, _ := base.take(func() ([]byte, error) {
-		if f(base.peek()) {
-			return []byte{base.advance()}, nil
+func (scan *scanner) takeWhile(f func(byte) bool) string {
+	s, _ := scan.take(func() ([]byte, error) {
+		if f(scan.peek()) {
+			return []byte{scan.advance()}, nil
 		}
 		return nil, stop
 	})
 	return s
 }
 
-func (base *scanner) takeUntil(f func(byte) bool) string {
-	s, _ := base.take(func() ([]byte, error) {
-		if !f(base.peek()) {
-			return []byte{base.advance()}, nil
+func (scan *scanner) takeUntil(f func(byte) bool) string {
+	s, _ := scan.take(func() ([]byte, error) {
+		if !f(scan.peek()) {
+			return []byte{scan.advance()}, nil
 		}
 		return nil, stop
 	})
@@ -92,19 +92,19 @@ func (base *scanner) takeUntil(f func(byte) bool) string {
 
 // Handles a new line character to update internal data.
 // Must be called for every line in the buffer.
-func (base *scanner) handleNewline() (wasNewline bool) {
-	if base.peek() == '\r' {
-		base.bufPos++
+func (scan *scanner) handleNewline() (wasNewline bool) {
+	if scan.peek() == '\r' {
+		scan.bufPos++
 		wasNewline = true
 	}
-	if base.peek() == '\n' {
-		base.bufPos++
+	if scan.peek() == '\n' {
+		scan.bufPos++
 		wasNewline = true
 	}
 	if wasNewline {
-		base.prevLineCharNum = base.charNum
-		base.charNum = 1
-		base.lineNum++
+		scan.prevLineCharNum = scan.charNum
+		scan.charNum = 1
+		scan.lineNum++
 	}
 	return wasNewline
 }
