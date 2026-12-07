@@ -171,15 +171,15 @@ func encode(v reflect.Value) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return b, err
+		return b, nil
 	}
 
-	if v.CanAddr() && reflect.PointerTo(t).Implements(tMarshaler) {
+	if v.CanAddr() && reflect.PointerTo(t).Implements(tTextMarshaler) {
 		b, err := v.Addr().Interface().(encoding.TextMarshaler).MarshalText()
 		if err != nil {
 			return nil, err
 		}
-		return b, err
+		return b, nil
 	}
 
 	switch v.Kind() {
