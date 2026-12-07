@@ -227,9 +227,6 @@ func encode(v reflect.Value) ([]byte, error) {
 		return []byte(encoded), nil
 
 	default:
-		return nil, fmt.Errorf(
-			"invalid type %s for encode operation",
-			v.Type().String(),
-		)
+		return nil, fmt.Errorf("cannot encode a value of type %s", v.Type().String())
 	}
 }

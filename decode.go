@@ -102,7 +102,7 @@ func (d *Decoder) scan(sections []Section) error {
 			}
 
 			if currentSection == nil {
-				return errors.New("key must be under section")
+				return errors.New("key must be under a section")
 			}
 
 			if field, present := currentSection.Field(fieldName); present {
