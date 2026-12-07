@@ -247,7 +247,7 @@ func (d *Decoder) takeStringChar() ([]byte, error) {
 		bytes := [2]byte{}
 		decoded := [1]byte{}
 		if !isHexDigit(d.peek()) || !isHexDigit(d.lookAhead(1)) {
-			panic("TODO")
+			return nil, fmt.Errorf("malformed sequence '\\x%c%c'", d.peek(), d.lookAhead(1))
 		}
 		bytes[0] = d.advance()
 		bytes[1] = d.advance()
