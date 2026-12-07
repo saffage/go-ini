@@ -20,6 +20,10 @@ func (scan *scanner) init(buffer []byte) {
 	*scan = scanner{buf: buffer, lineNum: 1, charNum: 1}
 }
 
+func (scan *scanner) eof() bool {
+	return scan.bufPos >= len(scan.buf)
+}
+
 func (scan *scanner) peek() byte {
 	return scan.lookAhead(0)
 }
@@ -32,11 +36,11 @@ func (scan *scanner) lookAhead(offset int) byte {
 }
 
 func (scan *scanner) advance() (previous byte) {
+	if scan.eof() {
+		return '\000'
+	}
 	previous = scan.peek()
 	switch previous {
-	case '\000':
-		// Stay here
-
 	case '\n', '\r':
 		scan.handleNewline()
 

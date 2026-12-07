@@ -83,3 +83,35 @@ func TestMarshalUnmarshal(t *testing.T) {
 		)
 	}
 }
+
+func TestUnmarshalBlankLinesAndNUL(t *testing.T) {
+	type Section struct {
+		Name string `ini:"name"`
+		Num  int    `ini:"num"`
+	}
+	type Config struct {
+		Section Section `ini:"section"`
+	}
+
+	t.Run("blank lines and leading spaces", func(t *testing.T) {
+		input := "\n\r\n   \n  [section]\n\n  name = \"hello\"\n\n  num = 42\n   \n"
+		var cfg Config
+		if err := ini.Unmarshal([]byte(input), &cfg); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.Section.Name != "hello" || cfg.Section.Num != 42 {
+			t.Fatalf("unexpected result: %+v", cfg)
+		}
+	})
+
+	t.Run("embedded NUL byte in quoted string and comment", func(t *testing.T) {
+		input := "[section]\n; comment\x00rest\nname = \"a\x00b\"\n"
+		var cfg Config
+		if err := ini.Unmarshal([]byte(input), &cfg); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.Section.Name != "a\x00b" {
+			t.Fatalf("unexpected name: %q", cfg.Section.Name)
+		}
+	})
+}

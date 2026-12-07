@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -79,14 +78,18 @@ func (d *Decoder) Decode(value any) error {
 func (d *Decoder) scan(sections []Section) error {
 	currentSection := (*Section)(nil)
 
-	for char := d.peek(); ; char = d.peek() {
+	for {
 		d.skipSpaces()
 
-		switch {
-		case char == '\000':
+		if d.eof() {
 			return nil
+		}
 
+		char := d.peek()
+
+		switch {
 		case isNewlineChar(char):
+			d.handleNewline()
 			continue
 
 		case isNameChar(char):
@@ -115,15 +118,10 @@ func (d *Decoder) scan(sections []Section) error {
 		case char == '[':
 			d.advance()
 			sectionName := d.name()
-
 			if sectionName == "" || !d.consume(']') {
 				return errUnexpectedChar(d.peek(), d.lineNum, d.charNum)
 			}
-
-			if currentSection = findSection(
-				sections,
-				sectionName,
-			); currentSection == nil {
+			if currentSection = findSection(sections, sectionName); currentSection == nil {
 				return fmt.Errorf("unknown section named '%s'", sectionName)
 			}
 
@@ -211,7 +209,7 @@ func (d *Decoder) value() (string, error) {
 func (d *Decoder) takeStringChar() ([]byte, error) {
 	char := d.peek()
 
-	if char == '\000' || char == '\'' || isNewlineChar(char) {
+	if d.eof() || char == '\'' || isNewlineChar(char) {
 		return nil, stop
 	}
 
@@ -265,11 +263,10 @@ func (d *Decoder) takeStringChar() ([]byte, error) {
 }
 
 func findSection(sections []Section, name string) *Section {
-	idx := slices.IndexFunc(sections, func(section Section) bool {
-		return section.Name == name
-	})
-	if idx >= 0 {
-		return &sections[idx]
+	for i, section := range sections {
+		if section.Name == name {
+			return &sections[i]
+		}
 	}
 	return nil
 }
