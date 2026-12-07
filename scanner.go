@@ -1,6 +1,9 @@
 package ini
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 var stop stopError
 
@@ -9,15 +12,14 @@ type stopError struct{}
 func (stopError) Error() string { return "scanner.stop" }
 
 type scanner struct {
-	buf             []byte // Actual data.
-	bufPos          int    // Current character index.
-	lineNum         uint32 // Current line number.
-	charNum         uint32 // Current character number.
-	prevLineCharNum uint32 // Last character number in the previous line.
+	buf       []byte // Actual data.
+	bufPos    int    // Current byte index.
+	lineNum   uint32 // Current line number (1-based).
+	lineStart int    // Byte index of the start of the current line.
 }
 
 func (scan *scanner) init(buffer []byte) {
-	*scan = scanner{buf: buffer, lineNum: 1, charNum: 1}
+	*scan = scanner{buf: buffer, lineNum: 1}
 }
 
 func (scan *scanner) eof() bool {
@@ -46,7 +48,6 @@ func (scan *scanner) advance() (previous byte) {
 
 	default:
 		scan.bufPos++
-		scan.charNum++
 	}
 	return previous
 }
@@ -94,6 +95,11 @@ func (scan *scanner) takeUntil(f func(byte) bool) string {
 	return s
 }
 
+// column returns the 1-based column of the current position in runes.
+func (scan *scanner) column() int {
+	return utf8.RuneCount(scan.buf[scan.lineStart:scan.bufPos]) + 1
+}
+
 // Handles a new line character to update internal data.
 // Must be called for every line in the buffer.
 func (scan *scanner) handleNewline() (wasNewline bool) {
@@ -106,8 +112,7 @@ func (scan *scanner) handleNewline() (wasNewline bool) {
 		wasNewline = true
 	}
 	if wasNewline {
-		scan.prevLineCharNum = scan.charNum
-		scan.charNum = 1
+		scan.lineStart = scan.bufPos
 		scan.lineNum++
 	}
 	return wasNewline

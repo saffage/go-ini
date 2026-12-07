@@ -3,7 +3,6 @@ package ini
 import (
 	"bytes"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -68,7 +67,7 @@ func (d *Decoder) Decode(value any) error {
 
 	b, err := io.ReadAll(d.r)
 	if err != nil {
-		return fmt.Errorf("read failed: %w", err)
+		return err
 	}
 
 	d.init(b)
@@ -96,7 +95,7 @@ func (d *Decoder) scan(sections []Section) error {
 			fieldName := d.name()
 
 			if !d.consume('=') {
-				return errUnexpectedChar(d.peek(), d.lineNum, d.charNum)
+				return errUnexpectedChar(d.peek(), d.position())
 			}
 
 			value, err := d.value()
@@ -105,13 +104,23 @@ func (d *Decoder) scan(sections []Section) error {
 			}
 
 			if currentSection == nil {
-				return errors.New("key must be under a section")
+				return &SyntaxError{
+					Message:  "key outside of section",
+					Data:     fieldName,
+					Position: d.position(),
+				}
 			}
 
 			if field, present := currentSection.Field(fieldName); present {
-				err := decode(strings.TrimSpace(value), field.Value)
-				if err != nil {
-					return err
+				value = strings.TrimSpace(value)
+				if err := decode(value, field.Value); err != nil {
+					return wrapValueError(
+						currentSection.Name,
+						fieldName,
+						value,
+						err,
+						d.position(),
+					)
 				}
 			}
 
@@ -119,21 +128,29 @@ func (d *Decoder) scan(sections []Section) error {
 			d.advance()
 			sectionName := d.name()
 			if sectionName == "" || !d.consume(']') {
-				return errUnexpectedChar(d.peek(), d.lineNum, d.charNum)
+				return errUnexpectedChar(d.peek(), d.position())
 			}
 			if currentSection = findSection(sections, sectionName); currentSection == nil {
-				return fmt.Errorf("unknown section named '%s'", sectionName)
+				return &ValueError{
+					Section:  sectionName,
+					Err:      ErrUnknownSection,
+					Position: d.position(),
+				}
 			}
 
 		case char == '#', char == ';':
 			d.takeUntil(isNewlineChar)
 
 		default:
-			return errUnexpectedChar(char, d.lineNum, d.charNum)
+			return errUnexpectedChar(char, d.position())
 		}
 
 		if !d.handleNewline() {
-			return errExpectedNewLine(int(d.lineNum), int(d.charNum))
+			return &SyntaxError{
+				Message:  "expected newline",
+				Data:     string(d.peek()),
+				Position: d.position(),
+			}
 		}
 	}
 }
@@ -144,6 +161,10 @@ func (d *Decoder) skipSpaces() {
 
 func (d *Decoder) name() string {
 	d.skipSpaces()
+	// // Go identifiers can't start with a digit so it's also not a valid INI key.
+	// if !isNameChar(d.peek()) {
+	// 	return ""
+	// }
 	name := d.takeWhile(isNameCharOrDigit)
 	d.skipSpaces()
 	return name
@@ -185,7 +206,7 @@ func (d *Decoder) value() (string, error) {
 		// Empty value.
 
 	default:
-		return "", errUnexpectedChar(d.peek(), d.lineNum, d.charNum)
+		return "", errUnexpectedChar(d.peek(), d.position())
 	}
 
 	d.skipSpaces()
@@ -217,7 +238,7 @@ func (d *Decoder) takeStringChar() ([]byte, error) {
 		return []byte{d.advance()}, nil
 	}
 
-	switch d.advance() {
+	switch esc := d.advance(); esc {
 	case '\r':
 		d.consume('\n')
 		fallthrough
@@ -247,7 +268,11 @@ func (d *Decoder) takeStringChar() ([]byte, error) {
 		bytes := [2]byte{}
 		decoded := [1]byte{}
 		if !isHexDigit(d.peek()) || !isHexDigit(d.lookAhead(1)) {
-			return nil, fmt.Errorf("malformed sequence '\\x%c%c'", d.peek(), d.lookAhead(1))
+			return nil, &SyntaxError{
+				Message:  "invalid escape sequence",
+				Data:     fmt.Sprintf("\\x%c%c", d.peek(), d.lookAhead(1)),
+				Position: d.position(),
+			}
 		}
 		bytes[0] = d.advance()
 		bytes[1] = d.advance()
@@ -258,7 +283,19 @@ func (d *Decoder) takeStringChar() ([]byte, error) {
 		return decoded[:], nil
 
 	default:
-		return nil, errors.New("invalid escape sequence")
+		return nil, &SyntaxError{
+			Message:  "invalid escape sequence",
+			Data:     fmt.Sprintf("\\%c", esc),
+			Position: d.position(),
+		}
+	}
+}
+
+func (d *Decoder) position() Position {
+	return Position{
+		Line:   int(d.lineNum),
+		Column: d.column(),
+		Offset: d.bufPos,
 	}
 }
 
@@ -277,35 +314,35 @@ func decode(str string, v reflect.Value) error {
 	}
 
 	if !v.CanSet() {
-		return errors.New("value cannot be set")
+		return &TypeError{Type: v.Type(), Reason: "value cannot be set"}
 	}
 
 	switch v.Kind() {
 	case reflect.Bool:
 		x, err := strconv.ParseBool(str)
 		if err != nil {
-			return fmt.Errorf("parsing failed: %w", err)
+			return err
 		}
 		v.SetBool(x)
 
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		x, err := strconv.ParseInt(str, 10, 64)
 		if err != nil {
-			return fmt.Errorf("parsing failed: %w", err)
+			return err
 		}
 		v.SetInt(x)
 
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		x, err := strconv.ParseUint(str, 10, 64)
 		if err != nil {
-			return fmt.Errorf("parsing failed: %w", err)
+			return err
 		}
 		v.SetUint(x)
 
 	case reflect.Float32, reflect.Float64:
 		x, err := strconv.ParseFloat(str, 64)
 		if err != nil {
-			return fmt.Errorf("parsing failed: %w", err)
+			return err
 		}
 		v.SetFloat(x)
 
@@ -316,9 +353,8 @@ func decode(str string, v reflect.Value) error {
 			v.SetLen(len(values))
 		}
 		for i := range len(values) {
-			err := decode(strings.TrimSpace(values[i]), v.Index(i))
-			if err != nil {
-				return fmt.Errorf("parsing failed: %w", err)
+			if err := decode(strings.TrimSpace(values[i]), v.Index(i)); err != nil {
+				return err
 			}
 		}
 
@@ -327,7 +363,7 @@ func decode(str string, v reflect.Value) error {
 		v.SetString(str)
 
 	default:
-		return fmt.Errorf("cannot decode value of type %s", v.Type().String())
+		return &TypeError{Type: v.Type(), Reason: "unsupported type for decoding"}
 	}
 
 	return nil
@@ -357,10 +393,10 @@ func isNewlineChar(char byte) bool {
 	return char == '\n' || char == '\r'
 }
 
-func errUnexpectedChar(char byte, line, column uint32) error {
-	return fmt.Errorf("unexpected character '%c' at %d:%d", char, line, column)
-}
-
-func errExpectedNewLine(line, column int) error {
-	return fmt.Errorf("expected new line at %d:%d", line, column)
+func errUnexpectedChar(char byte, info Position) error {
+	return &SyntaxError{
+		Message:  "unexpected character",
+		Data:     string(char),
+		Position: info,
+	}
 }

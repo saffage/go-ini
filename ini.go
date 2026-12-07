@@ -26,14 +26,17 @@ func (f *Field) MarshalText() ([]byte, error) {
 		}
 		return nil, nil
 	}
-	return nil, errors.New("field have invalid value")
+	return nil, &TypeError{Reason: fmt.Sprintf("field %q has no value", f.Name)}
 }
 
 func (f *Field) UnmarshalText(text []byte) error {
-	if f.Value.IsValid() {
-		return decode(string(text), f.Value)
+	if !f.Value.IsValid() {
+		return &TypeError{Reason: fmt.Sprintf("field %q has no value", f.Name)}
 	}
-	return errors.New("field have invalid value")
+	if err := decode(string(text), f.Value); err != nil {
+		return wrapValueError("", f.Name, string(text), err, Position{})
+	}
+	return nil
 }
 
 // Section represents a table in the INI tree.
@@ -63,46 +66,10 @@ func (s *Section) UnmarshalINI(section Section) error {
 }
 
 // SectionsOf builds an INI tree based on the value provided.
+//
 // Only a certain set of data types can be used for the value,
-// as the INI format is very limited.
-//
-// # Allowed types
-//
-// Value must be one of:
-//   - struct{ S... }
-//   - map[string]S
-//   - [Marshaler]
-//
-// S must be one of:
-//   - struct{ F... }
-//   - map[string]F
-//   - [SectionMarshaler]
-//
-// F must be one of:
-//   - int* \ uint*
-//   - float*
-//   - bool
-//   - string
-//   - []F \ [N]F
-//   - [encoding.TextMarshaler]
-//
-// # Struct tags
-//
-// This package supports tags for structure fields, for example:
-//
-//	`ini:"[key]{,flag}"`
-//
-// Unexported fields or fields with the key "-" are ignored. Every flag must
-// be prefixed with a comma.
-//
-// The following flags are currently supported:
-//
-//   - inline – inline all fields\values into the current section.
-//     The type of this field must be S.
-//
-//   - omitempty – skip the field if it has a zero value.
-//
-//   - commented – prefix the field while encoding.
+// as the INI format is very limited. More information can be found
+// in package documentation.
 func SectionsOf(value any) ([]Section, error) {
 	v := reflect.Indirect(reflect.ValueOf(value))
 	t := v.Type()
@@ -117,7 +84,7 @@ func SectionsOf(value any) ([]Section, error) {
 
 	if t.Kind() == reflect.Map {
 		if t.Key().Kind() != reflect.String {
-			return nil, fmt.Errorf("cannot use type %s as map key", t.String())
+			return nil, &TypeError{Type: t, Reason: "map key type must be string"}
 		}
 		return sectionsOfMap(v)
 	}
@@ -126,14 +93,11 @@ func SectionsOf(value any) ([]Section, error) {
 		return sectionsOfStruct(v)
 	}
 
-	return nil, fmt.Errorf(
-		"invalid type %s for encode\\decode operation",
-		v.Type().String(),
-	)
+	return nil, &TypeError{Type: t, Reason: "must be a struct or map[string]T"}
 }
 
 func sectionsOfMap(root reflect.Value) ([]Section, error) {
-	return walkMap(root, func(v reflect.Value, flags flags) (Section, error) {
+	return walkMap(root, func(v reflect.Value, flags options) (Section, error) {
 		flags.inline = true
 		fields, err := fieldsOf(v, nil, reflect.StructField{}, flags)
 		if err != nil {
@@ -150,7 +114,7 @@ func sectionsOfMap(root reflect.Value) ([]Section, error) {
 func sectionsOfStruct(root reflect.Value) ([]Section, error) {
 	return walkStructFields(
 		root,
-		func(v reflect.Value, f reflect.StructField, flags flags) (Section, error) {
+		func(v reflect.Value, f reflect.StructField, flags options) (Section, error) {
 			flags.inline = true
 			fields, err := fieldsOf(v, root.Type(), f, flags)
 			if err != nil {
@@ -169,7 +133,7 @@ func fieldsOf(
 	v reflect.Value,
 	structType reflect.Type,
 	field reflect.StructField,
-	flags flags,
+	flags options,
 ) ([]Field, error) {
 	t := v.Type()
 
@@ -191,10 +155,7 @@ func fieldsOf(
 
 	if t.Kind() == reflect.Map && flags.inline {
 		if t.Key().Kind() != reflect.String {
-			return nil, fmt.Errorf("map key type must be string")
-		}
-		if t.Key().Kind() != reflect.String {
-			return nil, fmt.Errorf("map key type must be string")
+			return nil, &TypeError{Type: t, Reason: "map key type must be string"}
 		}
 		return fieldsOfMap(v)
 	}
@@ -204,33 +165,28 @@ func fieldsOf(
 	}
 
 	if isBasicType(t) {
-		return []Field{
-			{
-				Name:      flags.key,
-				Value:     v,
-				OmitEmpty: flags.omitempty,
-				Commented: flags.commented,
-			},
-		}, nil
+		return []Field{{
+			Name:      flags.key,
+			Value:     v,
+			OmitEmpty: flags.omitempty,
+			Commented: flags.commented,
+		}}, nil
 	}
 
 	if field.Type != nil {
-		return nil, fmt.Errorf(
-			"type of field '%s' in type '%s' must be bool, int, float, string, "+
-				"array\\slice, or struct\\map[string]T with 'inline' tag",
-			structType.String(),
-			field.Name,
-		)
+		return nil, &TypeError{
+			Type:  t,
+			Field: structType.String() + "." + field.Name,
+			Reason: "must be bool, int, float, string, array/slice, " +
+				"or struct/map[string]T with 'inline' tag",
+		}
 	}
 
-	return nil, fmt.Errorf(
-		"cannot use type %s for encode\\decode operation",
-		t.String(),
-	)
+	return nil, &TypeError{Type: t, Reason: "unsupported type for encoding/decoding"}
 }
 
 func fieldsOfMap(section reflect.Value) ([]Field, error) {
-	return walkMap(section, func(v reflect.Value, flags flags) (Field, error) {
+	return walkMap(section, func(v reflect.Value, flags options) (Field, error) {
 		return Field{
 			Name:      flags.key,
 			Value:     v,
@@ -243,7 +199,7 @@ func fieldsOfMap(section reflect.Value) ([]Field, error) {
 func fieldsOfStruct(section reflect.Value) ([]Field, error) {
 	fields, err := walkStructFields(
 		section,
-		func(v reflect.Value, f reflect.StructField, flags flags) ([]Field, error) {
+		func(v reflect.Value, f reflect.StructField, flags options) ([]Field, error) {
 			fields, err := fieldsOf(v, section.Type(), f, flags)
 			if err != nil {
 				return nil, err
@@ -298,9 +254,9 @@ func quoteString(s string) string {
 	return string(buf)
 }
 
-type walkStructFunc[T any] func(v reflect.Value, f reflect.StructField, flags flags) (T, error)
+type walkStructFunc[T any] func(v reflect.Value, f reflect.StructField, flags options) (T, error)
 
-type walkMapFunc[T any] func(v reflect.Value, flags flags) (T, error)
+type walkMapFunc[T any] func(v reflect.Value, flags options) (T, error)
 
 func walkStructFields[T any](v reflect.Value, f walkStructFunc[T]) ([]T, error) {
 	vals := make([]T, 0, v.NumField())
@@ -313,7 +269,7 @@ func walkStructFields[T any](v reflect.Value, f walkStructFunc[T]) ([]T, error) 
 			continue
 		}
 
-		flags, err := parseTag(v.Type(), field)
+		flags, err := parseTag(field)
 
 		if err != nil {
 			errs = append(errs, err)
@@ -368,7 +324,7 @@ func walkMap[T any](v reflect.Value, f walkMapFunc[T]) ([]T, error) {
 			v = v.Elem()
 		}
 
-		val, err := f(v, flags{key: k, omitempty: omitempty})
+		val, err := f(v, options{key: k, omitempty: omitempty})
 
 		if err != nil {
 			errs = append(errs, err)

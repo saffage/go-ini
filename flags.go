@@ -1,74 +1,44 @@
 package ini
 
 import (
-	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 )
 
-type flags struct {
+type options struct {
 	key       string
 	inline    bool
 	omitempty bool
 	commented bool
 }
 
-func parseTag(t reflect.Type, field reflect.StructField) (flags, error) {
-	name, rest, found := strings.Cut(field.Tag.Get("ini"), ",")
-	rest = strings.TrimSpace(rest)
-	flags := flags{key: strings.TrimSpace(name)}
-
-	if found {
-		if rest == "" {
-			return flags, errors.New("unexpected comma in field tag")
-		}
-
-		for _, flag := range strings.Split(rest, ",") {
-			flag = strings.TrimSpace(flag)
-
-			switch flag {
-			case "inline":
-				if flags.inline {
-					return flags, errDuplicateFlag(flag, field.Name, t.String())
-				}
-				flags.inline = true
-
-			case "omitempty":
-				if flags.omitempty {
-					return flags, errDuplicateFlag(flag, field.Name, t.String())
-				}
-				flags.omitempty = true
-
-			case "commented":
-				if flags.commented {
-					return flags, errDuplicateFlag(flag, field.Name, t.String())
-				}
-				flags.commented = true
-
-			default:
-				return flags, errUnknownFlag(flag, field.Name, t.String())
-			}
-		}
+func parseTag(field reflect.StructField) (options options, err error) {
+	tag := field.Tag.Get("ini")
+	if tag == "" {
+		return
 	}
 
-	return flags, nil
-}
+	name, flags, hasFlags := strings.Cut(field.Tag.Get("ini"), ",")
+	options.key = strings.TrimSpace(name)
 
-func errUnknownFlag(tag, field, t string) error {
-	return fmt.Errorf(
-		"unknown flag '%s' for field '%s' in type '%s'",
-		tag,
-		field,
-		t,
-	)
-}
+	if !hasFlags {
+		return
+	}
 
-func errDuplicateFlag(tag, field, t string) error {
-	return fmt.Errorf(
-		"duplicate flag '%s' for field '%s' in type '%s'",
-		tag,
-		field,
-		t,
-	)
+	flags = strings.TrimSpace(flags)
+	if flags == "" {
+		return
+	}
+
+	for _, flag := range strings.Split(flags, ",") {
+		switch strings.TrimSpace(flag) {
+		case "inline":
+			options.inline = true
+		case "omitempty":
+			options.omitempty = true
+		case "commented":
+			options.commented = true
+		}
+	}
+	return
 }

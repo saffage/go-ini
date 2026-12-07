@@ -3,7 +3,6 @@ package ini
 import (
 	"bytes"
 	"encoding"
-	"fmt"
 	"io"
 	"math"
 	"reflect"
@@ -112,7 +111,7 @@ func (e *Encoder) Encode(data any) error {
 
 	_, err = e.w.Write(buf.Bytes())
 	if err != nil {
-		return fmt.Errorf("write failed: %w", err)
+		return err
 	}
 
 	return nil
@@ -227,6 +226,6 @@ func encode(v reflect.Value) ([]byte, error) {
 		return []byte(encoded), nil
 
 	default:
-		return nil, fmt.Errorf("cannot encode a value of type %s", v.Type().String())
+		return nil, &TypeError{Type: v.Type(), Reason: "unsupported type for encoding"}
 	}
 }
