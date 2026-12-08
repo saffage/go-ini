@@ -115,3 +115,46 @@ func TestUnmarshalBlankLinesAndNUL(t *testing.T) {
 		}
 	})
 }
+
+func TestUnmarshalString(t *testing.T) {
+	type Section struct {
+		Item string
+		List []string
+	}
+	type Config struct {
+		Sec Section
+	}
+
+	stringItems := []string{
+		"",
+		"plain",
+		"it's",
+		`back\slash`,
+		`\'`,
+		"a, b",
+		`say "hi"`,
+		"  spaces  ",
+		"line\nbreak",
+		"tab\there",
+		"🎉",
+		"; not a comment",
+	}
+
+	for _, s := range stringItems {
+		src := Config{Sec: Section{Item: s, List: []string{s, "x,y", s}}}
+		b, err := ini.Marshal(src)
+		if err != nil {
+			t.Fatalf("%q: marshal: %v", s, err)
+		}
+		var dst Config
+		if err := ini.Unmarshal(b, &dst); err != nil {
+			t.Fatalf("%q: unmarshal: %v\ninput:\n%s", s, err, b)
+		}
+		if dst.Sec.Item != s {
+			t.Errorf("%q: item %q\ninput:\n%s", s, dst.Sec.Item, b)
+		}
+		if !reflect.DeepEqual(dst.Sec.List, src.Sec.List) {
+			t.Errorf("%q: list %q\ninput:\n%s", s, dst.Sec.List, b)
+		}
+	}
+}
