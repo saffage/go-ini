@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Unmarshaler interface can be implemented to customize an INI tree
@@ -95,7 +96,7 @@ func (d *Decoder) scan(sections []Section) error {
 			fieldName := d.name()
 
 			if !d.consume('=') {
-				return errUnexpectedChar(d.peek(), d.position())
+				return d.errUnexpected("'='")
 			}
 
 			value, err := d.value()
@@ -105,7 +106,7 @@ func (d *Decoder) scan(sections []Section) error {
 
 			if currentSection == nil {
 				return &SyntaxError{
-					Message:  "key outside of section",
+					Message:  fmt.Sprintf("key `%s` outside of section", fieldName),
 					Data:     fieldName,
 					Position: d.position(),
 				}
@@ -127,8 +128,11 @@ func (d *Decoder) scan(sections []Section) error {
 		case char == '[':
 			d.advance()
 			sectionName := d.name()
-			if sectionName == "" || !d.consume(']') {
-				return errUnexpectedChar(d.peek(), d.position())
+			if sectionName == "" {
+				return d.errUnexpected("section name")
+			}
+			if !d.consume(']') {
+				return d.errUnexpected("']'")
 			}
 			if currentSection = findSection(sections, sectionName); currentSection == nil {
 				return &ValueError{
@@ -142,15 +146,11 @@ func (d *Decoder) scan(sections []Section) error {
 			d.takeUntil(isNewlineChar)
 
 		default:
-			return errUnexpectedChar(char, d.position())
+			return d.errUnexpected("")
 		}
 
-		if !d.handleNewline() {
-			return &SyntaxError{
-				Message:  "expected newline",
-				Data:     string(d.peek()),
-				Position: d.position(),
-			}
+		if !d.eof() && !d.handleNewline() {
+			return d.errUnexpected("newline")
 		}
 	}
 }
@@ -202,11 +202,11 @@ func (d *Decoder) value() (string, error) {
 	case isNameChar(d.peek()):
 		value.WriteString(d.takeWhile(isNameCharOrDigit))
 
-	case isNewlineChar(d.peek()):
+	case d.eof() || isNewlineChar(d.peek()):
 		// Empty value.
 
 	default:
-		return "", errUnexpectedChar(d.peek(), d.position())
+		return "", d.errUnexpected("value")
 	}
 
 	d.skipSpaces()
@@ -268,9 +268,10 @@ func (d *Decoder) takeStringChar() ([]byte, error) {
 		bytes := [2]byte{}
 		decoded := [1]byte{}
 		if !isHexDigit(d.peek()) || !isHexDigit(d.lookAhead(1)) {
+			data := `\x` + string(d.buf[d.bufPos:min(d.bufPos+2, len(d.buf))])
 			return nil, &SyntaxError{
-				Message:  "invalid escape sequence",
-				Data:     fmt.Sprintf("\\x%c%c", d.peek(), d.lookAhead(1)),
+				Message:  "invalid escape sequence " + quoteInput(data),
+				Data:     data,
 				Position: d.position(),
 			}
 		}
@@ -283,9 +284,10 @@ func (d *Decoder) takeStringChar() ([]byte, error) {
 		return decoded[:], nil
 
 	default:
+		data := `\` + string(esc)
 		return nil, &SyntaxError{
-			Message:  "invalid escape sequence",
-			Data:     fmt.Sprintf("\\%c", esc),
+			Message:  "invalid escape sequence " + quoteInput(data),
+			Data:     data,
 			Position: d.position(),
 		}
 	}
@@ -297,6 +299,30 @@ func (d *Decoder) position() Position {
 		Column: d.column(),
 		Offset: d.bufPos,
 	}
+}
+
+// errUnexpected reports the character at the current position.
+// If expected is not empty, it is mentioned in the message.
+func (d *Decoder) errUnexpected(expected string) error {
+	var (
+		found   = "end of input"
+		data    = ""
+		message = ""
+	)
+	if r, size := utf8.DecodeRune(d.buf[d.bufPos:]); size > 0 {
+		data = string(d.buf[d.bufPos : d.bufPos+size])
+		if r == utf8.RuneError && size == 1 {
+			found = fmt.Sprintf("byte 0x%02X", data[0])
+		} else {
+			found = strconv.QuoteRune(r)
+		}
+	}
+	if expected != "" {
+		message = fmt.Sprintf("expected %s, found %s", expected, found)
+	} else {
+		message = "unexpected " + found
+	}
+	return &SyntaxError{Message: message, Data: data, Position: d.position()}
 }
 
 func findSection(sections []Section, name string) *Section {
@@ -314,35 +340,35 @@ func decode(str string, v reflect.Value) error {
 	}
 
 	if !v.CanSet() {
-		return &TypeError{Type: v.Type(), Reason: "value cannot be set"}
+		return &TypeError{Type: v.Type(), Reason: "cannot be set"}
 	}
 
 	switch v.Kind() {
 	case reflect.Bool:
 		x, err := strconv.ParseBool(str)
 		if err != nil {
-			return err
+			return newParseError(str, v, err)
 		}
 		v.SetBool(x)
 
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		x, err := strconv.ParseInt(str, 10, 64)
 		if err != nil {
-			return err
+			return newParseError(str, v, err)
 		}
 		v.SetInt(x)
 
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		x, err := strconv.ParseUint(str, 10, 64)
 		if err != nil {
-			return err
+			return newParseError(str, v, err)
 		}
 		v.SetUint(x)
 
 	case reflect.Float32, reflect.Float64:
 		x, err := strconv.ParseFloat(str, 64)
 		if err != nil {
-			return err
+			return newParseError(str, v, err)
 		}
 		v.SetFloat(x)
 
@@ -363,7 +389,7 @@ func decode(str string, v reflect.Value) error {
 		v.SetString(str)
 
 	default:
-		return &TypeError{Type: v.Type(), Reason: "unsupported type for decoding"}
+		return &TypeError{Type: v.Type(), Reason: "not supported"}
 	}
 
 	return nil
@@ -391,12 +417,4 @@ func isNameCharOrDigit(char byte) bool {
 
 func isNewlineChar(char byte) bool {
 	return char == '\n' || char == '\r'
-}
-
-func errUnexpectedChar(char byte, info Position) error {
-	return &SyntaxError{
-		Message:  "unexpected character",
-		Data:     string(char),
-		Position: info,
-	}
 }

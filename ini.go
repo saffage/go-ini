@@ -3,7 +3,6 @@ package ini
 import (
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
 )
@@ -25,12 +24,12 @@ func (f *Field) MarshalText() ([]byte, error) {
 		}
 		return nil, nil
 	}
-	return nil, &TypeError{Reason: fmt.Sprintf("field %q has no value", f.Name)}
+	return nil, &TypeError{Field: f.Name, Reason: "has no value"}
 }
 
 func (f *Field) UnmarshalText(text []byte) error {
 	if !f.Value.IsValid() {
-		return &TypeError{Reason: fmt.Sprintf("field %q has no value", f.Name)}
+		return &TypeError{Field: f.Name, Reason: "has no value"}
 	}
 	if err := decode(string(text), f.Value); err != nil {
 		return wrapValueError("", f.Name, string(text), err, Position{})
@@ -83,7 +82,7 @@ func SectionsOf(value any) ([]Section, error) {
 
 	if t.Kind() == reflect.Map {
 		if t.Key().Kind() != reflect.String {
-			return nil, &TypeError{Type: t, Reason: "map key type must be string"}
+			return nil, &TypeError{Type: t, Reason: "map key must be string"}
 		}
 		return sectionsOfMap(v)
 	}
@@ -154,7 +153,7 @@ func fieldsOf(
 
 	if t.Kind() == reflect.Map && flags.inline {
 		if t.Key().Kind() != reflect.String {
-			return nil, &TypeError{Type: t, Reason: "map key type must be string"}
+			return nil, &TypeError{Type: t, Reason: "map key must be string"}
 		}
 		return fieldsOfMap(v)
 	}
@@ -173,15 +172,18 @@ func fieldsOf(
 	}
 
 	if field.Type != nil {
+		name := field.Name
+		if structType != nil && structType.Name() != "" {
+			name = structType.Name() + "." + name
+		}
 		return nil, &TypeError{
-			Type:  t,
-			Field: structType.String() + "." + field.Name,
-			Reason: "must be bool, int, float, string, array/slice, " +
-				"or struct/map[string]T with 'inline' tag",
+			Type:   t,
+			Field:  name,
+			Reason: "not supported (use a basic type, slice, or struct/map with `inline` tag)",
 		}
 	}
 
-	return nil, &TypeError{Type: t, Reason: "unsupported type for encoding/decoding"}
+	return nil, &TypeError{Type: t, Reason: "not supported"}
 }
 
 func fieldsOfMap(section reflect.Value) ([]Field, error) {
