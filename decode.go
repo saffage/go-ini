@@ -93,12 +93,15 @@ func (d *Decoder) scan(sections []Section) error {
 			continue
 
 		case isNameChar(char):
+			keyPos := d.position()
 			fieldName := d.name()
 
 			if !d.consume('=') {
 				return d.errUnexpected("'='")
 			}
 
+			d.skipSpaces()
+			valuePos := d.position()
 			value, err := d.value()
 			if err != nil {
 				return err
@@ -108,7 +111,7 @@ func (d *Decoder) scan(sections []Section) error {
 				return &SyntaxError{
 					Message:  fmt.Sprintf("key `%s` outside of section", fieldName),
 					Data:     fieldName,
-					Position: d.position(),
+					Position: keyPos,
 				}
 			}
 
@@ -120,13 +123,15 @@ func (d *Decoder) scan(sections []Section) error {
 						fieldName,
 						value,
 						err,
-						d.position(),
+						valuePos,
 					)
 				}
 			}
 
 		case char == '[':
 			d.advance()
+			d.skipSpaces()
+			namePos := d.position()
 			sectionName := d.name()
 			if sectionName == "" {
 				return d.errUnexpected("section name")
@@ -138,7 +143,7 @@ func (d *Decoder) scan(sections []Section) error {
 				return &ValueError{
 					Section:  sectionName,
 					Err:      ErrUnknownSection,
-					Position: d.position(),
+					Position: namePos,
 				}
 			}
 
@@ -234,6 +239,7 @@ func (d *Decoder) takeStringChar() ([]byte, error) {
 		return nil, stop
 	}
 
+	escPos := d.position()
 	if !d.consume('\\') {
 		return []byte{d.advance()}, nil
 	}
@@ -268,11 +274,15 @@ func (d *Decoder) takeStringChar() ([]byte, error) {
 		bytes := [2]byte{}
 		decoded := [1]byte{}
 		if !isHexDigit(d.peek()) || !isHexDigit(d.lookAhead(1)) {
-			data := `\x` + string(d.buf[d.bufPos:min(d.bufPos+2, len(d.buf))])
+			n := 0
+			if isHexDigit(d.peek()) {
+				n = 1
+			}
+			data := `\x` + string(d.buf[d.bufPos:d.bufPos+n])
 			return nil, &SyntaxError{
-				Message:  "invalid escape sequence " + quoteInput(data),
+				Message:  "invalid escape sequence " + quoteInput(data) + " (expected two hex digits)",
 				Data:     data,
-				Position: d.position(),
+				Position: escPos,
 			}
 		}
 		bytes[0] = d.advance()
@@ -288,7 +298,7 @@ func (d *Decoder) takeStringChar() ([]byte, error) {
 		return nil, &SyntaxError{
 			Message:  "invalid escape sequence " + quoteInput(data),
 			Data:     data,
-			Position: d.position(),
+			Position: escPos,
 		}
 	}
 }
@@ -352,21 +362,21 @@ func decode(str string, v reflect.Value) error {
 		v.SetBool(x)
 
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		x, err := strconv.ParseInt(str, 10, 64)
+		x, err := strconv.ParseInt(str, 10, v.Type().Bits())
 		if err != nil {
 			return newParseError(str, v, err)
 		}
 		v.SetInt(x)
 
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		x, err := strconv.ParseUint(str, 10, 64)
+		x, err := strconv.ParseUint(str, 10, v.Type().Bits())
 		if err != nil {
 			return newParseError(str, v, err)
 		}
 		v.SetUint(x)
 
 	case reflect.Float32, reflect.Float64:
-		x, err := strconv.ParseFloat(str, 64)
+		x, err := strconv.ParseFloat(str, v.Type().Bits())
 		if err != nil {
 			return newParseError(str, v, err)
 		}
