@@ -27,6 +27,22 @@ type SectionMarshaler interface {
 	MarshalINI() (Section, error)
 }
 
+// MarshalFunc is a convenient way to use function
+// as [Marshaler] interface implementation.
+type MarshalFunc func() ([]Section, error)
+
+func (f MarshalFunc) MarshalINI() ([]Section, error) {
+	return f()
+}
+
+// SectionMarshalFunc is a convenient way to use function
+// as [SectionMarshaler] interface implementation.
+type SectionMarshalFunc func() (Section, error)
+
+func (f SectionMarshalFunc) MarshalINI() (Section, error) {
+	return f()
+}
+
 // Marshal serializes the value provided into INI format.
 //
 // Marshal supports tags for structure fields, more information can be found
