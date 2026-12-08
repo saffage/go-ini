@@ -104,24 +104,17 @@ func newParseError(str string, v reflect.Value, err error) error {
 	return &ValueError{Err: err, Value: str, Type: v.Type()}
 }
 
-// wrapValueError adds context to a decoding error. [TypeError]s are returned as is.
-func wrapValueError(section, key, value string, err error, pos Position) error {
+func wrapValueError(section, key string, err error) error {
 	if _, ok := errors.AsType[*TypeError](err); ok {
 		return err
 	}
-	if valueErr, ok := errors.AsType[*ValueError](err); ok {
-		valueErr.Section = section
-		valueErr.Key = key
-		valueErr.Position = pos
-		return valueErr
+	valueErr, ok := errors.AsType[*ValueError](err)
+	if !ok {
+		valueErr = &ValueError{Err: err}
 	}
-	return &ValueError{
-		Err:      err,
-		Section:  section,
-		Key:      key,
-		Value:    value,
-		Position: pos,
-	}
+	valueErr.Section = section
+	valueErr.Key = key
+	return valueErr
 }
 
 // quoteInput formats a piece of input for an error message.

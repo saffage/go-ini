@@ -3,6 +3,7 @@ package ini
 import (
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -100,9 +101,7 @@ func (d *Decoder) scan(sections []Section) error {
 				return d.errUnexpected("'='")
 			}
 
-			d.skipSpaces()
-			valuePos := d.position()
-			value, err := d.value()
+			items, err := d.value()
 			if err != nil {
 				return err
 			}
@@ -116,15 +115,8 @@ func (d *Decoder) scan(sections []Section) error {
 			}
 
 			if field, present := currentSection.Field(fieldName); present {
-				value = strings.TrimSpace(value)
-				if err := decode(value, field.Value); err != nil {
-					return wrapValueError(
-						currentSection.Name,
-						fieldName,
-						value,
-						err,
-						valuePos,
-					)
+				if err := decodeItems(items, field.Value); err != nil {
+					return wrapValueError(currentSection.Name, fieldName, err)
 				}
 			}
 
@@ -175,70 +167,89 @@ func (d *Decoder) name() string {
 	return name
 }
 
-func (d *Decoder) value() (string, error) {
-	d.skipSpaces()
+// valueItem is a single element of a comma-separated value.
+type valueItem struct {
+	text string
+	pos  Position
+}
 
-	value := strings.Builder{}
-
-	switch {
-	case d.peek() == '\'':
-		d.advance()
-		s, err := d.take(d.takeStringChar)
+// value reads a comma-separated list of values up to the end of the line.
+// An empty value is returned as a single empty item.
+func (d *Decoder) value() ([]valueItem, error) {
+	var items []valueItem
+	for {
+		d.skipSpaces()
+		pos := d.position()
+		text, err := d.valueItem()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		value.WriteString(s)
-		d.advance()
-
-	case d.peek() == '"':
-		d.advance()
-		value.WriteString(d.takeUntil(func(char byte) bool {
-			return char == '"'
-		}))
-		d.advance()
-
-	case isSign(d.peek()) && isNameCharOrDigit(d.lookAhead(1)):
-		value.WriteByte(d.advance())
-		// "-inf"
-		if isNameChar(d.peek()) {
-			value.WriteString(d.takeWhile(isNameCharOrDigit))
+		items = append(items, valueItem{text: text, pos: pos})
+		d.skipSpaces()
+		if !d.consume(',') {
 			break
 		}
-		fallthrough
+	}
+	if d.consume(';') {
+		d.takeUntil(isNewlineChar)
+	}
+	return items, nil
+}
+
+// valueItem reads a single value: a quoted string, a number or a word.
+func (d *Decoder) valueItem() (string, error) {
+	switch {
+	case d.peek() == '\'':
+		return d.quoted('\'', d.takeStringChar)
+
+	case d.peek() == '"':
+		return d.quoted('"', d.takeStringCharRaw)
+
+	case isSign(d.peek()) && isNameCharOrDigit(d.lookAhead(1)):
+		sign := string(d.advance())
+		// "-inf"
+		if isNameChar(d.peek()) {
+			return sign + d.takeWhile(isNameCharOrDigit), nil
+		}
+		return sign + d.number(), nil
 
 	case isDigit(d.peek()):
-		value.WriteString(d.takeWhile(isDigit))
-		if d.consume('.') {
-			value.WriteByte('.')
-			value.WriteString(d.takeWhile(isDigit))
-		}
+		return d.number(), nil
 
 	case isNameChar(d.peek()):
-		value.WriteString(d.takeWhile(isNameCharOrDigit))
+		return d.takeWhile(isNameCharOrDigit), nil
 
-	case d.eof() || isNewlineChar(d.peek()):
-		// Empty value.
+	case d.eof() || isNewlineChar(d.peek()) || d.peek() == ',' || d.peek() == ';':
+		return "", nil
 
 	default:
 		return "", d.errUnexpected("value")
 	}
+}
 
-	d.skipSpaces()
+func (d *Decoder) number() string {
+	n := d.takeWhile(isDigit)
+	if d.consume('.') {
+		n += "." + d.takeWhile(isDigit)
+	}
+	return n
+}
 
-	if d.consume(',') {
-		v, err := d.value()
-		if err != nil {
-			return "", err
+func (d *Decoder) quoted(quote byte, takeChar func() ([]byte, error)) (string, error) {
+	pos := d.position()
+	d.advance()
+	s, err := d.take(takeChar)
+	if err != nil {
+		return "", err
+	}
+	if !d.consume(quote) {
+		return "", &SyntaxError{
+			Message:  "unterminated string (missing closing " + quoteInput(string(quote)) + ")",
+			Data:     string(quote) + s,
+			Position: pos,
 		}
-		value.WriteByte(',')
-		value.WriteString(v)
 	}
-
-	if d.consume(';') {
-		d.takeUntil(isNewlineChar)
-	}
-
-	return value.String(), nil
+	return s, nil
 }
 
 func (d *Decoder) takeStringChar() ([]byte, error) {
@@ -310,6 +321,13 @@ func (d *Decoder) takeStringChar() ([]byte, error) {
 			Position: escPos,
 		}
 	}
+}
+
+func (d *Decoder) takeStringCharRaw() ([]byte, error) {
+	if char := d.peek(); char == '"' || isNewlineChar(char) {
+		return nil, stop
+	}
+	return []byte{d.advance()}, nil
 }
 
 func (d *Decoder) position() Position {
@@ -393,15 +411,11 @@ func decode(str string, v reflect.Value) error {
 
 	case reflect.Array, reflect.Slice:
 		values := strings.Split(str, ",")
-		if v.Cap() < len(values) {
-			v.Grow(len(values))
-			v.SetLen(len(values))
+		for i := range values {
+			values[i] = strings.TrimSpace(values[i])
 		}
-		for i := range len(values) {
-			if err := decode(strings.TrimSpace(values[i]), v.Index(i)); err != nil {
-				return err
-			}
-		}
+		_, err := decodeList(values, v)
+		return err
 
 	case reflect.String:
 		// String already unquoted.
@@ -412,6 +426,73 @@ func decode(str string, v reflect.Value) error {
 	}
 
 	return nil
+}
+
+func decodeItems(items []valueItem, v reflect.Value) error {
+	if !v.IsValid() || len(items) == 1 && items[0].text == "" {
+		return nil
+	}
+
+	texts := make([]string, len(items))
+	for i, item := range items {
+		texts[i] = item.text
+	}
+
+	if kind := v.Kind(); kind == reflect.Array || kind == reflect.Slice {
+		i, err := decodeList(texts, v)
+		if err != nil {
+			return withItem(err, items[i])
+		}
+		return nil
+	}
+
+	// A list given for a single value is decoded as one string,
+	// so "a, b" in a string field becomes "a,b". Not a great solution i know.
+	if err := decode(strings.Join(texts, ","), v); err != nil {
+		return withItem(err, items[0])
+	}
+	return nil
+}
+
+func decodeList(values []string, v reflect.Value) (int, error) {
+	if !v.CanSet() {
+		return 0, &TypeError{Type: v.Type(), Reason: "cannot be set"}
+	}
+	if v.Kind() == reflect.Array {
+		if len(values) > v.Len() {
+			return v.Len(), &ValueError{
+				Err:   fmt.Errorf("too many values (%d), %s holds %d", len(values), v.Type(), v.Len()),
+				Value: values[v.Len()],
+			}
+		}
+		v.SetZero()
+		// for i := len(values); i < v.Len(); i++ {
+		// 	v.Index(i).SetZero()
+		// }
+	} else {
+		v.Set(reflect.MakeSlice(v.Type(), len(values), len(values)))
+	}
+	for i, value := range values {
+		if err := decode(value, v.Index(i)); err != nil {
+			return i, err
+		}
+	}
+	return 0, nil
+}
+
+func withItem(err error, item valueItem) error {
+	if _, ok := errors.AsType[*TypeError](err); ok {
+		return err
+	}
+	valueErr, ok := errors.AsType[*ValueError](err)
+	if !ok {
+		valueErr = &ValueError{Err: err}
+	}
+	if valueErr.Value == "" {
+		valueErr.Value = item.text
+	}
+	valueErr.Position = item.pos
+	return valueErr
 }
 
 func isNameChar(char byte) bool {

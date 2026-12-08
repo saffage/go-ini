@@ -32,7 +32,7 @@ func (f *Field) UnmarshalText(text []byte) error {
 		return &TypeError{Field: f.Name, Reason: "has no value"}
 	}
 	if err := decode(string(text), f.Value); err != nil {
-		return wrapValueError("", f.Name, string(text), err, Position{})
+		return wrapValueError("", f.Name, withItem(err, valueItem{text: string(text)}))
 	}
 	return nil
 }
@@ -233,6 +233,9 @@ func quoteString(s string) string {
 	buf = append(buf, '\'')
 	for _, r := range s {
 		switch {
+		case r == '\'' || r == '\\':
+			buf = append(buf, '\\', byte(r))
+
 		case r >= 0x20 && r <= 0x7E:
 			buf = append(buf, byte(r))
 
