@@ -197,6 +197,15 @@ func (d *Decoder) value() (string, error) {
 		}))
 		d.advance()
 
+	case isSign(d.peek()) && isNameCharOrDigit(d.lookAhead(1)):
+		value.WriteByte(d.advance())
+		// "-inf"
+		if isNameChar(d.peek()) {
+			value.WriteString(d.takeWhile(isNameCharOrDigit))
+			break
+		}
+		fallthrough
+
 	case isDigit(d.peek()):
 		value.WriteString(d.takeWhile(isDigit))
 		if d.consume('.') {
@@ -369,7 +378,7 @@ func decode(str string, v reflect.Value) error {
 		v.SetInt(x)
 
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		x, err := strconv.ParseUint(str, 10, v.Type().Bits())
+		x, err := strconv.ParseUint(strings.TrimPrefix(str, "+"), 10, v.Type().Bits())
 		if err != nil {
 			return newParseError(str, v, err)
 		}
@@ -413,6 +422,10 @@ func isNameChar(char byte) bool {
 
 func isDigit(char byte) bool {
 	return char >= '0' && char <= '9'
+}
+
+func isSign(char byte) bool {
+	return char == '-' || char == '+'
 }
 
 func isHexDigit(char byte) bool {
