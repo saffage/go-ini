@@ -226,6 +226,6 @@ func encode(v reflect.Value) ([]byte, error) {
 		return []byte(encoded), nil
 
 	default:
-		return nil, &TypeError{Type: v.Type(), Reason: "unsupported type for encoding"}
+		return nil, &TypeError{Type: v.Type(), Reason: "not supported"}
 	}
 }
